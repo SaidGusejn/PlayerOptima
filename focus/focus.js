@@ -119,6 +119,7 @@
     row('Поверх других приложений', s.overlay, 'Разрешить', function () { F.overlaySettings(); });
     row('Это приложение — лаунчер', s.home, 'Сделать', function () { F.homeSettings(); });
     box.appendChild(mk('div', 'cap', 'Разрешение обязательно: без него приложение не сможет возвращаться. Лаунчер нужен, чтобы кнопка «Домой» вела сюда.'));
+    box.appendChild(mk('div', 'cap', 'Выключи боковые панели и плавающие окна (Умная боковая панель на Oppo/Realme, Edge-панель на Samsung): через них открывается проводник.'));
 
     var go = mk('button', 'rs'), armed = false, armT = 0;
     function upd() {
