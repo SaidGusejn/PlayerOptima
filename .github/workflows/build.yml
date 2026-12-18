@@ -1,0 +1,19 @@
+name: Build APK
+on:
+  workflow_dispatch:
+  push:
+jobs:
+  build:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - name: Распаковать зип и собрать APK
+        run: |
+          unzip -q -o "$(ls *.zip | head -n1)" -d src
+          python3 src/AlpacaDocx/apk_original/build_apk.py --out out/AlpacaDOCX-1.0.1.apk
+          sha256sum out/AlpacaDOCX-1.0.1.apk
+      - uses: actions/upload-artifact@v4
+        with:
+          name: AlpacaDOCX-1.0.1-apk
+          path: out/AlpacaDOCX-1.0.1.apk
+          if-no-files-found: error
