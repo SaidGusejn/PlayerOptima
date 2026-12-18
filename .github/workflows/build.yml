@@ -2,18 +2,57 @@ name: Build APK
 on:
   workflow_dispatch:
   push:
+
 jobs:
   build:
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@v4
-      - name: Распаковать зип и собрать APK
+
+      - name: Распаковать проект
+        run: unzip -q -o "$(ls *.zip | head -n1)" -d src
+
+      - name: Добавить запасной приём файлов (WhatsApp иногда шлёт octet-stream)
         run: |
-          unzip -q -o "$(ls *.zip | head -n1)" -d src
-          python3 src/AlpacaDocx/apk_original/build_apk.py --out out/AlpacaDOCX-1.0.1.apk
-          sha256sum out/AlpacaDOCX-1.0.1.apk
+          python3 - <<'PY'
+          p = "src/AlpacaDocx/app/src/main/AndroidManifest.xml"
+          s = open(p, encoding="utf-8").read()
+          extra = '''
+            <!-- запасной вариант: WhatsApp/файловые менеджеры без точного типа -->
+            <intent-filter>
+                <action android:name="android.intent.action.SEND"/>
+                <category android:name="android.intent.category.DEFAULT"/>
+                <data android:mimeType="application/octet-stream"/>
+            </intent-filter>
+            <intent-filter>
+                <action android:name="android.intent.action.VIEW"/>
+                <category android:name="android.intent.category.DEFAULT"/>
+                <category android:name="android.intent.category.BROWSABLE"/>
+                <data android:scheme="content"/>
+                <data android:scheme="file"/>
+                <data android:mimeType="application/octet-stream"/>
+            </intent-filter>
+          '''
+          if "application/octet-stream" not in s:
+              s = s.replace("</activity>", extra + "</activity>", 1)
+              open(p, "w", encoding="utf-8").write(s)
+          PY
+
+      - uses: actions/setup-java@v4
+        with:
+          distribution: temurin
+          java-version: 17
+
+      - uses: gradle/actions/setup-gradle@v4
+        with:
+          gradle-version: 8.9
+
+      - name: Собрать APK
+        working-directory: src/AlpacaDocx
+        run: gradle :app:assembleDebug --no-daemon --stacktrace
+
       - uses: actions/upload-artifact@v4
         with:
-          name: AlpacaDOCX-1.0.1-apk
-          path: out/AlpacaDOCX-1.0.1.apk
+          name: AlpacaDOCX-share-apk
+          path: src/AlpacaDocx/app/build/outputs/apk/debug/app-debug.apk
           if-no-files-found: error
