@@ -34,7 +34,7 @@ final class FocusBridge {
     public String start(int minutes) {
         if (Focus.on(a)) return "busy";
         if (!Settings.canDrawOverlays(a)) return "overlay";
-        final long ms = Math.max(5, Math.min(240, minutes)) * 60000L;
+        final long ms = Math.max(5, Math.min(1440, minutes)) * 60000L;
         a.runOnUiThread(new Runnable() {
             @Override
             public void run() {
