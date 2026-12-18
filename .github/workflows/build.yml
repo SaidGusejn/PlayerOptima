@@ -1,5 +1,5 @@
 name: Build APK
-# Оригинальное приложение (страница index.html, имя, иконка) + приём .docx из «Поделиться».
+# Оригинальное приложение (страница index.html, имя, иконка) + приём .docx из «Поделиться» + режим учёбы.
 on:
   workflow_dispatch:
   push:
@@ -38,7 +38,7 @@ jobs:
                   minSdk = 24
                   targetSdk = 34
                   versionCode = 4
-                  versionName = "1.0.3"
+                  versionName = "1.0.4"
               }
               signingConfigs {
                   create("fixed") {
@@ -533,6 +533,9 @@ jobs:
           cp assets_in/favicon.png proj/app/src/main/assets/favicon.png
           cp assets_in/ic_launcher.png proj/app/src/main/res/drawable-nodpi/ic_launcher.png
 
+      - name: Режим учёбы
+        run: python3 focus/apply.py
+
       - uses: actions/setup-java@v4
         with:
           distribution: temurin
@@ -555,11 +558,11 @@ jobs:
       - name: Переименовать
         run: |
           mkdir -p out
-          cp proj/app/build/outputs/apk/debug/app-debug.apk out/AlpacaDOCX-1.0.3.apk
-          sha256sum out/AlpacaDOCX-1.0.3.apk
+          cp proj/app/build/outputs/apk/debug/app-debug.apk out/AlpacaDOCX-1.0.4.apk
+          sha256sum out/AlpacaDOCX-1.0.4.apk
 
       - uses: actions/upload-artifact@v4
         with:
-          name: AlpacaDOCX-1.0.3-apk
-          path: out/AlpacaDOCX-1.0.3.apk
+          name: AlpacaDOCX-1.0.4-apk
+          path: out/AlpacaDOCX-1.0.4.apk
           if-no-files-found: error
