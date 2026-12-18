@@ -55,8 +55,15 @@ patch(m, "</application>",
 a = JAVA / "MainActivity.java"
 patch(a, "web = new WebView(this);",
       'web = new WebView(this);\n        web.addJavascriptInterface(new FocusBridge(this), "Focus");')
+# выбор файла: в режиме учёбы закрыт полностью (иначе через него можно уйти в проводник)
 patch(a, "if (chooserCb != null) chooserCb.onReceiveValue(null);",
-      "Focus.suppress();\n                    if (chooserCb != null) chooserCb.onReceiveValue(null);")
+      "if (Focus.on(MainActivity.this)) { cb.onReceiveValue(null); return true; }\n"
+      "                    Focus.suppress();\n"
+      "                    if (chooserCb != null) chooserCb.onReceiveValue(null);")
+# внешние ссылки: в режиме учёбы не открываем браузер
+patch(a, 'if ("appassets.androidplatform.net".equals(u.getHost())) return false;',
+      'if ("appassets.androidplatform.net".equals(u.getHost())) return false;\n'
+      "                          if (Focus.on(MainActivity.this)) return true;")
 
 BLOCK = '''// ---------- режим учёбы ----------
     private final android.os.Handler fh = new android.os.Handler(android.os.Looper.getMainLooper());
