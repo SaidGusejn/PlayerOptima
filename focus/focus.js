@@ -5,6 +5,19 @@
 
   function S() { try { return JSON.parse(F.state()); } catch (e) { return {}; } }
   function mk(t, c, x) { var n = document.createElement(t); if (c) n.className = c; if (x != null) n.textContent = x; return n; }
+  var ICONS = {
+    lock: '<rect x="5" y="11" width="14" height="9" rx="2"/><path d="M8 11V8a4 4 0 0 1 8 0v3"/>',
+    check: '<circle cx="12" cy="12" r="9"/><path d="M8 12.5l2.7 2.7L16 9.5"/>',
+    warn: '<path d="M12 4l9 16H3z"/><path d="M12 10v4M12 17.5v.01"/>'
+  };
+  function ic(name) {
+    var s = document.createElement('span'); s.className = 'fic';
+    s.innerHTML = '<svg viewBox="0 0 24 24" width="1.1em" height="1.1em" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">' + ICONS[name] + '</svg>';
+    return s;
+  }
+  function withIcon(el, name, text) {
+    el.textContent = ''; el.appendChild(ic(name)); el.appendChild(document.createTextNode(' ' + text));
+  }
   function p2(n) { return (n < 10 ? '0' : '') + n; }
   function fmt(ms) {
     ms = Math.max(0, Math.ceil(ms / 1000));
@@ -16,6 +29,7 @@
   css.textContent =
     '.fpill{position:fixed;left:50%;bottom:calc(16px + env(safe-area-inset-bottom,0px));transform:translateX(-50%);z-index:30;padding:8px 16px;border-radius:999px;background:rgba(0,0,0,.55);border:1px solid var(--warn);backdrop-filter:blur(8px);font-weight:800;font-variant-numeric:tabular-nums;pointer-events:none;white-space:nowrap}' +
     '.fpill[hidden]{display:none}' +
+    '.fic{display:inline-flex;vertical-align:-.18em}' +
     '.fbig{font-size:40px;font-weight:800;text-align:center;font-variant-numeric:tabular-nums;color:var(--warn)}' +
     '.frow{display:flex;align-items:center;justify-content:space-between;gap:8px;font-size:13px}' +
     '.fbtn{height:34px;padding:0 12px;border-radius:10px;border:1px solid var(--accent);background:var(--surface2);cursor:pointer;flex:none}' +
@@ -28,9 +42,9 @@
   window.__focus = function (rem, total, on) {
     if (on) {
       wasOn = true; clearTimeout(hideT);
-      pill.hidden = false; pill.textContent = '🔒 ' + fmt(rem);
+      pill.hidden = false; withIcon(pill, 'lock', fmt(rem));
     } else if (wasOn) {
-      wasOn = false; pill.hidden = false; pill.textContent = '✅ Готово, ты свободен';
+      wasOn = false; pill.hidden = false; withIcon(pill, 'check', 'Готово, ты свободен');
       clearTimeout(hideT); hideT = setTimeout(function () { pill.hidden = true; }, 5000);
     } else {
       pill.hidden = true;
@@ -46,7 +60,7 @@
     box.textContent = '';
     var s = S();
     sig = [s.on, s.overlay, s.home].join();
-    var gh = mk('div', 'gh'); gh.appendChild(mk('span', null, '🔒 Режим учёбы')); box.appendChild(gh);
+    var gh = mk('div', 'gh'); var gs = mk('span'); withIcon(gs, 'lock', 'Режим учёбы'); gh.appendChild(gs); box.appendChild(gh);
 
     if (s.on) {
       var big = mk('div', 'fbig', fmt(s.remain)); box.appendChild(big);
@@ -71,7 +85,7 @@
     box.appendChild(grid);
 
     function row(text, ok, btn, fn) {
-      var r = mk('div', 'frow'); r.appendChild(mk('span', null, (ok ? '✅ ' : '⚠️ ') + text));
+      var r = mk('div', 'frow'); var sp = mk('span'); withIcon(sp, ok ? 'check' : 'warn', text); r.appendChild(sp);
       if (!ok) { var b = mk('button', 'fbtn', btn); b.addEventListener('click', fn); r.appendChild(b); }
       box.appendChild(r);
     }
