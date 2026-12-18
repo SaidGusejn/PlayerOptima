@@ -1,4 +1,5 @@
 name: Build APK
+# Оригинальное приложение (страница index.html, имя, иконка) + приём .docx из «Поделиться».
 on:
   workflow_dispatch:
   push:
@@ -9,50 +10,468 @@ jobs:
     steps:
       - uses: actions/checkout@v4
 
-      - name: Распаковать проект
-        run: unzip -q -o "$(ls *.zip | head -n1)" -d src
-
-      - name: Добавить запасной приём файлов (WhatsApp иногда шлёт octet-stream)
+      - name: Достать оригинальную страницу и иконку из AlpacaDocx.zip
         run: |
-          python3 - <<'PY'
-          p = "src/AlpacaDocx/app/src/main/AndroidManifest.xml"
-          s = open(p, encoding="utf-8").read()
-          extra = '''
-            <!-- запасной вариант: WhatsApp/файловые менеджеры без точного типа -->
-            <intent-filter>
-                <action android:name="android.intent.action.SEND"/>
-                <category android:name="android.intent.category.DEFAULT"/>
-                <data android:mimeType="application/octet-stream"/>
-            </intent-filter>
-            <intent-filter>
-                <action android:name="android.intent.action.VIEW"/>
-                <category android:name="android.intent.category.DEFAULT"/>
-                <category android:name="android.intent.category.BROWSABLE"/>
-                <data android:scheme="content"/>
-                <data android:scheme="file"/>
-                <data android:mimeType="application/octet-stream"/>
-            </intent-filter>
-          '''
-          if "application/octet-stream" not in s:
-              s = s.replace("</activity>", extra + "</activity>", 1)
-              open(p, "w", encoding="utf-8").write(s)
-          PY
+          unzip -q -o AlpacaDocx.zip -d src
+          E=src/AlpacaDocx/apk_original/extracted
+          mkdir -p assets_in
+          unzip -q -o $E/assets/res.zip -d assets_in
+          cp $E/res/drawable/ic_launcher.png assets_in/ic_launcher.png
+          ls -la assets_in
+
+      - name: Создать проект-оболочку
+        run: |
+          set -e
+          rm -rf proj && mkdir -p proj
+          cd proj
+          mkdir -p app
+          cat > app/build.gradle.kts <<'EOF_0'
+          plugins {
+              id("com.android.application")
+          }
+
+          android {
+              namespace = "alpaca.docx.view"
+              compileSdk = 34
+              defaultConfig {
+                  applicationId = "alpaca.docx.view"
+                  minSdk = 24
+                  targetSdk = 34
+                  versionCode = 3
+                  versionName = "1.0.2"
+              }
+              signingConfigs {
+                  create("fixed") {
+                      storeFile = file("alpaca.keystore")
+                      storePassword = "alpaca123"
+                      keyAlias = "alpaca"
+                      keyPassword = "alpaca123"
+                  }
+              }
+              buildTypes {
+                  debug { signingConfig = signingConfigs.getByName("fixed") }
+                  release {
+                      isMinifyEnabled = false
+                      signingConfig = signingConfigs.getByName("fixed")
+                  }
+              }
+              compileOptions {
+                  sourceCompatibility = JavaVersion.VERSION_17
+                  targetCompatibility = JavaVersion.VERSION_17
+              }
+          }
+
+          dependencies {
+              implementation("androidx.webkit:webkit:1.11.0")
+          }
+          EOF_0
+          mkdir -p app/src/main
+          cat > app/src/main/AndroidManifest.xml <<'EOF_1'
+          <?xml version="1.0" encoding="utf-8"?>
+          <manifest xmlns:android="http://schemas.android.com/apk/res/android">
+
+              <uses-permission android:name="android.permission.INTERNET"/>
+
+              <application
+                  android:label="AlpacaDOCX"
+                  android:icon="@drawable/ic_launcher"
+                  android:theme="@style/AppTheme"
+                  android:allowBackup="true">
+
+                  <activity
+                      android:name=".MainActivity"
+                      android:exported="true"
+                      android:launchMode="singleTop"
+                      android:windowSoftInputMode="adjustResize"
+                      android:configChanges="orientation|screenSize|screenLayout|smallestScreenSize|keyboard|keyboardHidden|uiMode|density">
+
+                      <intent-filter>
+                          <action android:name="android.intent.action.MAIN"/>
+                          <category android:name="android.intent.category.LAUNCHER"/>
+                      </intent-filter>
+
+                      <!-- Кнопка «Поделиться» -->
+                      <intent-filter>
+                          <action android:name="android.intent.action.SEND"/>
+                          <category android:name="android.intent.category.DEFAULT"/>
+                          <data android:mimeType="application/vnd.openxmlformats-officedocument.wordprocessingml.document"/>
+                      </intent-filter>
+                      <intent-filter>
+                          <action android:name="android.intent.action.SEND"/>
+                          <category android:name="android.intent.category.DEFAULT"/>
+                          <data android:mimeType="application/octet-stream"/>
+                      </intent-filter>
+
+                      <!-- «Открыть с помощью» -->
+                      <intent-filter>
+                          <action android:name="android.intent.action.VIEW"/>
+                          <category android:name="android.intent.category.DEFAULT"/>
+                          <category android:name="android.intent.category.BROWSABLE"/>
+                          <data android:scheme="content"/>
+                          <data android:scheme="file"/>
+                          <data android:mimeType="application/vnd.openxmlformats-officedocument.wordprocessingml.document"/>
+                      </intent-filter>
+                      <intent-filter>
+                          <action android:name="android.intent.action.VIEW"/>
+                          <category android:name="android.intent.category.DEFAULT"/>
+                          <category android:name="android.intent.category.BROWSABLE"/>
+                          <data android:scheme="content"/>
+                          <data android:scheme="file"/>
+                          <data android:mimeType="application/octet-stream"/>
+                      </intent-filter>
+                  </activity>
+              </application>
+          </manifest>
+          EOF_1
+          mkdir -p app/src/main/java/alpaca/docx/view
+          cat > app/src/main/java/alpaca/docx/view/MainActivity.java <<'EOF_2'
+          package alpaca.docx.view;
+
+          import android.app.Activity;
+          import android.content.ClipData;
+          import android.content.Intent;
+          import android.database.Cursor;
+          import android.graphics.drawable.ColorDrawable;
+          import android.net.Uri;
+          import android.os.Build;
+          import android.os.Bundle;
+          import android.provider.OpenableColumns;
+          import android.view.WindowManager;
+          import android.webkit.ValueCallback;
+          import android.webkit.WebChromeClient;
+          import android.webkit.WebResourceRequest;
+          import android.webkit.WebResourceResponse;
+          import android.webkit.WebSettings;
+          import android.webkit.WebView;
+          import android.webkit.WebViewClient;
+
+          import androidx.webkit.WebViewAssetLoader;
+
+          import org.json.JSONObject;
+
+          import java.io.File;
+          import java.io.FileInputStream;
+          import java.io.InputStream;
+          import java.io.OutputStream;
+          import java.io.FileOutputStream;
+
+          /**
+           * Оболочка вокруг оригинальной страницы index.html (assets/index.html).
+           * Добавляет только приём .docx из «Поделиться» / «Открыть с помощью».
+           */
+          public class MainActivity extends Activity {
+              private static final String DOCX_MIME =
+                      "application/vnd.openxmlformats-officedocument.wordprocessingml.document";
+              private static final int REQ_FILE = 1;
+
+              private WebView web;
+              private WebViewAssetLoader loader;
+              private File sharedDir;
+              private ValueCallback<Uri[]> chooserCb;
+
+              private boolean pageReady = false;
+              private String pendingName = null;   // имя для показа
+              private String pendingFile = null;   // имя файла в cache/shared
+
+              @Override
+              protected void onCreate(Bundle savedInstanceState) {
+                  super.onCreate(savedInstanceState);
+                  if (Build.VERSION.SDK_INT >= 28) {
+                      getWindow().getAttributes().layoutInDisplayCutoutMode =
+                              WindowManager.LayoutParams.LAYOUT_IN_DISPLAY_CUTOUT_MODE_SHORT_EDGES;
+                  }
+                  getWindow().setBackgroundDrawable(new ColorDrawable(0xFF04060C));
+
+                  sharedDir = new File(getCacheDir(), "shared");
+                  sharedDir.mkdirs();
+
+                  loader = new WebViewAssetLoader.Builder()
+                          .addPathHandler("/assets/", new WebViewAssetLoader.AssetsPathHandler(this))
+                          .addPathHandler("/shared/", new SharedHandler())
+                          .build();
+
+                  web = new WebView(this);
+                  web.setBackgroundColor(0xFF04060C);
+                  web.setOverScrollMode(WebView.OVER_SCROLL_NEVER);
+                  setContentView(web);
+
+                  WebSettings s = web.getSettings();
+                  s.setJavaScriptEnabled(true);
+                  s.setDomStorageEnabled(true);
+                  s.setAllowFileAccess(false);
+                  s.setAllowContentAccess(false);
+                  s.setSupportZoom(false);
+                  s.setBuiltInZoomControls(false);
+                  s.setTextZoom(100);
+                  s.setMediaPlaybackRequiresUserGesture(true);
+
+                  web.setWebViewClient(new WebViewClient() {
+                      @Override
+                      public WebResourceResponse shouldInterceptRequest(WebView v, WebResourceRequest r) {
+                          return loader.shouldInterceptRequest(r.getUrl());
+                      }
+
+                      @Override
+                      public boolean shouldOverrideUrlLoading(WebView v, WebResourceRequest r) {
+                          Uri u = r.getUrl();
+                          if ("appassets.androidplatform.net".equals(u.getHost())) return false;
+                          try {
+                              startActivity(new Intent(Intent.ACTION_VIEW, u));
+                          } catch (Exception ignored) { }
+                          return true;
+                      }
+
+                      @Override
+                      public void onPageFinished(WebView v, String url) {
+                          pageReady = true;
+                          deliverPending();
+                      }
+                  });
+
+                  web.setWebChromeClient(new WebChromeClient() {
+                      @Override
+                      public boolean onShowFileChooser(WebView w, ValueCallback<Uri[]> cb,
+                                                       FileChooserParams params) {
+                          if (chooserCb != null) chooserCb.onReceiveValue(null);
+                          chooserCb = cb;
+                          Intent i = new Intent(Intent.ACTION_GET_CONTENT);
+                          i.addCategory(Intent.CATEGORY_OPENABLE);
+                          i.setType("*/*");
+                          i.putExtra(Intent.EXTRA_MIME_TYPES, new String[]{DOCX_MIME, "application/octet-stream"});
+                          try {
+                              startActivityForResult(Intent.createChooser(i, "Выберите .docx"), REQ_FILE);
+                          } catch (Exception e) {
+                              chooserCb = null;
+                              return false;
+                          }
+                          return true;
+                      }
+                  });
+
+                  web.loadUrl("https://appassets.androidplatform.net/assets/index.html");
+
+                  if (savedInstanceState == null) handleIntent(getIntent());
+              }
+
+              @Override
+              protected void onNewIntent(Intent intent) {
+                  super.onNewIntent(intent);
+                  setIntent(intent);
+                  handleIntent(intent);
+              }
+
+              @Override
+              @SuppressWarnings("deprecation")
+              protected void onActivityResult(int requestCode, int resultCode, Intent data) {
+                  super.onActivityResult(requestCode, resultCode, data);
+                  if (requestCode == REQ_FILE && chooserCb != null) {
+                      chooserCb.onReceiveValue(WebChromeClient.FileChooserParams.parseResult(resultCode, data));
+                      chooserCb = null;
+                  }
+              }
+
+              @Override
+              protected void onDestroy() {
+                  if (web != null) {
+                      web.destroy();
+                  }
+                  super.onDestroy();
+              }
+
+              // ---------- приём файла ----------
+
+              @SuppressWarnings("deprecation")
+              private void handleIntent(Intent in) {
+                  if (in == null) return;
+                  String action = in.getAction();
+                  Uri uri = null;
+                  if (Intent.ACTION_SEND.equals(action)) {
+                      if (Build.VERSION.SDK_INT >= 33) {
+                          uri = in.getParcelableExtra(Intent.EXTRA_STREAM, Uri.class);
+                      } else {
+                          uri = in.getParcelableExtra(Intent.EXTRA_STREAM);
+                      }
+                      if (uri == null) {
+                          ClipData cd = in.getClipData();
+                          if (cd != null && cd.getItemCount() > 0) uri = cd.getItemAt(0).getUri();
+                      }
+                  } else if (Intent.ACTION_VIEW.equals(action)) {
+                      uri = in.getData();
+                  }
+                  if (uri == null) return;
+
+                  final Uri src = uri;
+                  new Thread(new Runnable() {
+                      @Override
+                      public void run() {
+                          try {
+                              String name = displayName(src);
+                              if (name == null || name.trim().isEmpty()) name = "document.docx";
+                              if (!name.toLowerCase().endsWith(".docx")) name = name + ".docx";
+
+                              File[] old = sharedDir.listFiles();
+                              if (old != null) for (File f : old) f.delete();
+
+                              final String stored = "s" + System.currentTimeMillis() + ".docx";
+                              File out = new File(sharedDir, stored);
+                              InputStream is = getContentResolver().openInputStream(src);
+                              if (is == null) return;
+                              try {
+                                  OutputStream os = new FileOutputStream(out);
+                                  try {
+                                      byte[] buf = new byte[64 * 1024];
+                                      int n;
+                                      while ((n = is.read(buf)) > 0) os.write(buf, 0, n);
+                                  } finally {
+                                      os.close();
+                                  }
+                              } finally {
+                                  is.close();
+                              }
+                              final String shown = name;
+                              runOnUiThread(new Runnable() {
+                                  @Override
+                                  public void run() {
+                                      pendingName = shown;
+                                      pendingFile = stored;
+                                      deliverPending();
+                                  }
+                              });
+                          } catch (Exception ignored) { }
+                      }
+                  }).start();
+              }
+
+              private String displayName(Uri uri) {
+                  if ("content".equals(uri.getScheme())) {
+                      Cursor c = null;
+                      try {
+                          c = getContentResolver().query(uri, null, null, null, null);
+                          if (c != null && c.moveToFirst()) {
+                              int i = c.getColumnIndex(OpenableColumns.DISPLAY_NAME);
+                              if (i >= 0) return c.getString(i);
+                          }
+                      } catch (Exception ignored) {
+                      } finally {
+                          if (c != null) c.close();
+                      }
+                  }
+                  return uri.getLastPathSegment();
+              }
+
+              /** Отдаёт файл странице как обычный fetch и имитирует выбор файла в её <input type=file>. */
+              private void deliverPending() {
+                  if (!pageReady || pendingFile == null || web == null) return;
+                  String name = pendingName;
+                  String stored = pendingFile;
+                  pendingName = null;
+                  pendingFile = null;
+
+                  String js = "(function(){"
+                          + "var n=" + JSONObject.quote(name) + ",u='/shared/" + stored + "',t=0;"
+                          + "function go(){"
+                          + "var feed=document.getElementById('feed'),inp=document.getElementById('file');"
+                          + "if((!feed||!feed.children.length||!inp)&&t++<60){setTimeout(go,150);return}"
+                          + "setTimeout(function(){"
+                          + "fetch(u).then(function(r){return r.blob()}).then(function(b){"
+                          + "var f=new File([b],n,{type:b.type});"
+                          + "var dt=new DataTransfer();dt.items.add(f);"
+                          + "inp.files=dt.files;"
+                          + "inp.dispatchEvent(new Event('change',{bubbles:true}));"
+                          + "}).catch(function(){});"
+                          + "},300);"
+                          + "}"
+                          + "go();"
+                          + "})();";
+                  web.evaluateJavascript(js, null);
+              }
+
+              /** Отдаёт файлы из cache/shared по адресу /shared/<имя>. */
+              private class SharedHandler implements WebViewAssetLoader.PathHandler {
+                  @Override
+                  public WebResourceResponse handle(String path) {
+                      try {
+                          File f = new File(sharedDir, path);
+                          if (!f.getCanonicalPath().startsWith(sharedDir.getCanonicalPath() + File.separator)
+                                  || !f.isFile()) {
+                              return null;
+                          }
+                          return new WebResourceResponse(DOCX_MIME, null, new FileInputStream(f));
+                      } catch (Exception e) {
+                          return null;
+                      }
+                  }
+              }
+          }
+          EOF_2
+          mkdir -p app/src/main/res/values
+          cat > app/src/main/res/values/styles.xml <<'EOF_3'
+          <?xml version="1.0" encoding="utf-8"?>
+          <resources>
+              <color name="bg">#04060C</color>
+              <style name="AppTheme" parent="@android:style/Theme.Material.NoActionBar.Fullscreen">
+                  <item name="android:windowBackground">@color/bg</item>
+                  <item name="android:colorBackground">@color/bg</item>
+              </style>
+          </resources>
+          EOF_3
+          cat > build.gradle.kts <<'EOF_4'
+          plugins {
+              id("com.android.application") version "8.5.2" apply false
+          }
+          EOF_4
+          cat > gradle.properties <<'EOF_5'
+          org.gradle.jvmargs=-Xmx2g
+          android.useAndroidX=true
+          EOF_5
+          cat > settings.gradle.kts <<'EOF_6'
+          pluginManagement {
+              repositories { google(); mavenCentral(); gradlePluginPortal() }
+          }
+          dependencyResolutionManagement {
+              repositories { google(); mavenCentral() }
+          }
+          rootProject.name = "AlpacaDOCX"
+          include(":app")
+          EOF_6
+          base64 -d > app/alpaca.keystore <<'EOF_KS'
+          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
+          EOF_KS
+
+      - name: Положить страницу и иконку в проект
+        run: |
+          mkdir -p proj/app/src/main/assets proj/app/src/main/res/drawable-nodpi
+          cp assets_in/index.html proj/app/src/main/assets/index.html
+          cp assets_in/favicon.png proj/app/src/main/assets/favicon.png
+          cp assets_in/ic_launcher.png proj/app/src/main/res/drawable-nodpi/ic_launcher.png
 
       - uses: actions/setup-java@v4
         with:
           distribution: temurin
           java-version: 17
 
+      - name: Android SDK 34
+        run: |
+          SM="$ANDROID_HOME/cmdline-tools/latest/bin/sdkmanager"
+          yes | "$SM" --licenses >/dev/null 2>&1 || true
+          "$SM" "platforms;android-34" "build-tools;34.0.0" >/dev/null 2>&1 || true
+
       - uses: gradle/actions/setup-gradle@v4
         with:
           gradle-version: 8.9
 
       - name: Собрать APK
-        working-directory: src/AlpacaDocx
+        working-directory: proj
         run: gradle :app:assembleDebug --no-daemon --stacktrace
+
+      - name: Переименовать
+        run: |
+          mkdir -p out
+          cp proj/app/build/outputs/apk/debug/app-debug.apk out/AlpacaDOCX-1.0.2.apk
+          sha256sum out/AlpacaDOCX-1.0.2.apk
 
       - uses: actions/upload-artifact@v4
         with:
-          name: AlpacaDOCX-share-apk
-          path: src/AlpacaDocx/app/build/outputs/apk/debug/app-debug.apk
+          name: AlpacaDOCX-1.0.2-apk
+          path: out/AlpacaDOCX-1.0.2.apk
           if-no-files-found: error
