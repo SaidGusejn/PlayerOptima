@@ -19,6 +19,10 @@
     el.textContent = ''; el.appendChild(ic(name)); el.appendChild(document.createTextNode(' ' + text));
   }
   function p2(n) { return (n < 10 ? '0' : '') + n; }
+  function human(m) {
+    var h = Math.floor(m / 60), r = m % 60;
+    return h ? (r ? h + ' ч ' + r + ' мин' : h + ' ч') : r + ' мин';
+  }
   function fmt(ms) {
     ms = Math.max(0, Math.ceil(ms / 1000));
     var h = Math.floor(ms / 3600), m = Math.floor(ms % 3600 / 60), s = ms % 60;
@@ -33,7 +37,10 @@
     '.fbig{font-size:40px;font-weight:800;text-align:center;font-variant-numeric:tabular-nums;color:var(--warn)}' +
     '.frow{display:flex;align-items:center;justify-content:space-between;gap:8px;font-size:13px}' +
     '.fbtn{height:34px;padding:0 12px;border-radius:10px;border:1px solid var(--accent);background:var(--surface2);cursor:pointer;flex:none}' +
-    '.fwarn{border-color:var(--warn)!important;color:var(--warn)}';
+    '.fwarn{border-color:var(--warn)!important;color:var(--warn)}' +
+    '.fcust{display:flex;align-items:center;gap:8px;font-size:13px}' +
+    '.fcust input{flex:1;min-width:0;height:38px;padding:0 12px;border-radius:10px;border:1px solid var(--accent);background:var(--surface2);color:inherit;font-size:16px}' +
+    '.fcust input.on{border-color:var(--warn)}';
   document.head.appendChild(css);
 
   var pill = mk('div', 'fpill'); pill.hidden = true; document.body.appendChild(pill);
@@ -77,12 +84,32 @@
       b.appendChild(mk('b', null, m)); b.appendChild(mk('small', null, 'мин'));
       b.addEventListener('click', function () {
         mins = m; armed = false;
+        cust.value = ''; cust.classList.remove('on');
         tiles.forEach(function (t) { t.el.classList.toggle('on', t.m === mins); });
         upd();
       });
       tiles.push({ el: b, m: m }); grid.appendChild(b);
     });
     box.appendChild(grid);
+
+    var cr = mk('div', 'fcust'); cr.appendChild(mk('span', null, 'Своё, часов:'));
+    var cust = mk('input'); cust.type = 'number'; cust.inputMode = 'decimal';
+    cust.min = '0.1'; cust.max = '24'; cust.step = '0.5'; cust.placeholder = 'например 2.5';
+    cust.addEventListener('input', function () {
+      var h = parseFloat(String(cust.value).replace(',', '.'));
+      armed = false;
+      if (isFinite(h) && h > 0) {
+        mins = Math.max(5, Math.min(1440, Math.round(h * 60)));
+        cust.classList.add('on');
+        tiles.forEach(function (t) { t.el.classList.remove('on'); });
+      } else {
+        cust.classList.remove('on');
+        mins = 60;
+        tiles.forEach(function (t) { t.el.classList.toggle('on', t.m === mins); });
+      }
+      upd();
+    });
+    cr.appendChild(cust); box.appendChild(cr);
 
     function row(text, ok, btn, fn) {
       var r = mk('div', 'frow'); var sp = mk('span'); withIcon(sp, ok ? 'check' : 'warn', text); r.appendChild(sp);
@@ -95,7 +122,7 @@
 
     var go = mk('button', 'rs'), armed = false, armT = 0;
     function upd() {
-      go.textContent = armed ? 'Точно? Отменить нельзя. Жми ещё раз' : 'Заблокировать на ' + mins + ' мин';
+      go.textContent = armed ? 'Точно? Отменить нельзя. Жми ещё раз' : 'Заблокировать на ' + human(mins);
       go.classList.toggle('fwarn', armed);
     }
     go.addEventListener('click', function () {
