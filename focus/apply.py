@@ -101,6 +101,13 @@ BLOCK = '''// ---------- режим учёбы ----------
     }
 
     @Override
+    public void onWindowFocusChanged(boolean hasFocus) {
+        super.onWindowFocusChanged(hasFocus);
+        // плавающее окно / боковая панель забирают фокус: время не идёт, приложение возвращается
+        if (Focus.on(this)) Focus.setFg(this, hasFocus);
+    }
+
+    @Override
     public void onBackPressed() {
         if (Focus.on(this)) return;   // в режиме учёбы «Назад» не работает
         super.onBackPressed();
