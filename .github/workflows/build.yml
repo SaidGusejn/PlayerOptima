@@ -37,8 +37,8 @@ jobs:
                   applicationId = "alpaca.docx.view"
                   minSdk = 24
                   targetSdk = 34
-                  versionCode = 3
-                  versionName = "1.0.2"
+                  versionCode = 4
+                  versionName = "1.0.3"
               }
               signingConfigs {
                   create("fixed") {
@@ -129,6 +129,7 @@ jobs:
 
           import android.app.Activity;
           import android.content.ClipData;
+          import android.content.SharedPreferences;
           import android.content.Intent;
           import android.database.Cursor;
           import android.graphics.drawable.ColorDrawable;
@@ -167,9 +168,12 @@ jobs:
               private WebView web;
               private WebViewAssetLoader loader;
               private File sharedDir;
+              private File lastDir;
               private ValueCallback<Uri[]> chooserCb;
 
               private boolean pageReady = false;
+              private boolean incoming = false;       // при запуске пришёл файл
+              private boolean restoreChecked = false;
               private String pendingName = null;   // имя для показа
               private String pendingFile = null;   // имя файла в cache/shared
 
@@ -184,10 +188,13 @@ jobs:
 
                   sharedDir = new File(getCacheDir(), "shared");
                   sharedDir.mkdirs();
+                  lastDir = new File(getFilesDir(), "last");
+                  lastDir.mkdirs();
 
                   loader = new WebViewAssetLoader.Builder()
                           .addPathHandler("/assets/", new WebViewAssetLoader.AssetsPathHandler(this))
-                          .addPathHandler("/shared/", new SharedHandler())
+                          .addPathHandler("/shared/", new DirHandler(sharedDir))
+                          .addPathHandler("/last/", new DirHandler(lastDir))
                           .build();
 
                   web = new WebView(this);
@@ -225,6 +232,7 @@ jobs:
                       public void onPageFinished(WebView v, String url) {
                           pageReady = true;
                           deliverPending();
+                          if (!incoming) restoreLast();
                       }
                   });
 
@@ -265,8 +273,10 @@ jobs:
               protected void onActivityResult(int requestCode, int resultCode, Intent data) {
                   super.onActivityResult(requestCode, resultCode, data);
                   if (requestCode == REQ_FILE && chooserCb != null) {
-                      chooserCb.onReceiveValue(WebChromeClient.FileChooserParams.parseResult(resultCode, data));
+                      Uri[] r = WebChromeClient.FileChooserParams.parseResult(resultCode, data);
+                      chooserCb.onReceiveValue(r);
                       chooserCb = null;
+                      if (r != null && r.length > 0) rememberChosen(r[0]);
                   }
               }
 
@@ -299,15 +309,14 @@ jobs:
                       uri = in.getData();
                   }
                   if (uri == null) return;
+                  incoming = true;
 
                   final Uri src = uri;
                   new Thread(new Runnable() {
                       @Override
                       public void run() {
                           try {
-                              String name = displayName(src);
-                              if (name == null || name.trim().isEmpty()) name = "document.docx";
-                              if (!name.toLowerCase().endsWith(".docx")) name = name + ".docx";
+                              String name = ensureDocx(displayName(src));
 
                               File[] old = sharedDir.listFiles();
                               if (old != null) for (File f : old) f.delete();
@@ -316,19 +325,9 @@ jobs:
                               File out = new File(sharedDir, stored);
                               InputStream is = getContentResolver().openInputStream(src);
                               if (is == null) return;
-                              try {
-                                  OutputStream os = new FileOutputStream(out);
-                                  try {
-                                      byte[] buf = new byte[64 * 1024];
-                                      int n;
-                                      while ((n = is.read(buf)) > 0) os.write(buf, 0, n);
-                                  } finally {
-                                      os.close();
-                                  }
-                              } finally {
-                                  is.close();
-                              }
+                              copy(is, out);
                               final String shown = name;
+                              saveLast(out, shown);
                               runOnUiThread(new Runnable() {
                                   @Override
                                   public void run() {
@@ -359,6 +358,68 @@ jobs:
                   return uri.getLastPathSegment();
               }
 
+              private static String ensureDocx(String name) {
+                  if (name == null || name.trim().isEmpty()) name = "document.docx";
+                  if (!name.toLowerCase().endsWith(".docx")) name = name + ".docx";
+                  return name;
+              }
+
+              private static void copy(InputStream is, File out) throws Exception {
+                  try {
+                      OutputStream os = new FileOutputStream(out);
+                      try {
+                          byte[] buf = new byte[64 * 1024];
+                          int n;
+                          while ((n = is.read(buf)) > 0) os.write(buf, 0, n);
+                      } finally {
+                          os.close();
+                      }
+                  } finally {
+                      is.close();
+                  }
+              }
+
+              /** Запоминает последний открытый файл: страница иногда теряет своё хранилище. */
+              private void saveLast(File from, String name) {
+                  try {
+                      File tmp = new File(lastDir, "tmp.docx");
+                      copy(new FileInputStream(from), tmp);
+                      File dst = new File(lastDir, "last.docx");
+                      if (dst.exists()) dst.delete();
+                      if (tmp.renameTo(dst)) {
+                          getSharedPreferences("last", MODE_PRIVATE).edit().putString("name", name).apply();
+                      }
+                  } catch (Exception ignored) { }
+              }
+
+              /** Файл, выбранный кнопкой внутри приложения. */
+              private void rememberChosen(final Uri uri) {
+                  new Thread(new Runnable() {
+                      @Override
+                      public void run() {
+                          try {
+                              String name = ensureDocx(displayName(uri));
+                              InputStream is = getContentResolver().openInputStream(uri);
+                              if (is == null) return;
+                              File tmp = new File(lastDir, "pick.docx");
+                              copy(is, tmp);
+                              saveLast(tmp, name);
+                              tmp.delete();
+                          } catch (Exception ignored) { }
+                      }
+                  }).start();
+              }
+
+              /** Запуск без файла: если страница ничего не помнит, открываем последний файл. */
+              private void restoreLast() {
+                  if (restoreChecked) return;
+                  restoreChecked = true;
+                  File f = new File(lastDir, "last.docx");
+                  if (!f.isFile()) return;
+                  String name = getSharedPreferences("last", MODE_PRIVATE).getString("name", "document.docx");
+                  web.evaluateJavascript(buildJs(name, "/last/last.docx", true), null);
+              }
+
               /** Отдаёт файл странице как обычный fetch и имитирует выбор файла в её <input type=file>. */
               private void deliverPending() {
                   if (!pageReady || pendingFile == null || web == null) return;
@@ -366,37 +427,64 @@ jobs:
                   String stored = pendingFile;
                   pendingName = null;
                   pendingFile = null;
+                  web.evaluateJavascript(buildJs(name, "/shared/" + stored, false), null);
+              }
 
-                  String js = "(function(){"
-                          + "var n=" + JSONObject.quote(name) + ",u='/shared/" + stored + "',t=0;"
-                          + "function go(){"
-                          + "var feed=document.getElementById('feed'),inp=document.getElementById('file');"
-                          + "if((!feed||!feed.children.length||!inp)&&t++<60){setTimeout(go,150);return}"
-                          + "setTimeout(function(){"
+              private String buildJs(String name, String url, boolean onlyIfEmpty) {
+                  String check = onlyIfEmpty
+                          ? "has(function(h){if(!h)run()})"
+                          : "run()";
+                  return "(function(){"
+                          + "var n=" + JSONObject.quote(name) + ",u=" + JSONObject.quote(url) + ",t=0;"
+                          + "function run(){"
                           + "fetch(u).then(function(r){return r.blob()}).then(function(b){"
                           + "var f=new File([b],n,{type:b.type});"
                           + "var dt=new DataTransfer();dt.items.add(f);"
+                          + "var inp=document.getElementById('file');"
                           + "inp.files=dt.files;"
                           + "inp.dispatchEvent(new Event('change',{bubbles:true}));"
                           + "}).catch(function(){});"
-                          + "},300);"
+                          + "}"
+                          + "function has(cb){"
+                          + "try{var r=indexedDB.open('listai',1);"
+                          + "r.onupgradeneeded=function(){r.result.createObjectStore('kv')};"
+                          + "r.onsuccess=function(){try{"
+                          + "var q=r.result.transaction('kv').objectStore('kv').get('doc');"
+                          + "q.onsuccess=function(){cb(!!q.result)};q.onerror=function(){cb(true)}"
+                          + "}catch(e){cb(true)}};"
+                          + "r.onerror=function(){cb(true)}"
+                          + "}catch(e){cb(true)}"
+                          + "}"
+                          + "function go(){"
+                          + "var feed=document.getElementById('feed'),inp=document.getElementById('file');"
+                          + "if((!feed||!feed.children.length||!inp)&&t++<60){setTimeout(go,150);return}"
+                          + "setTimeout(function(){" + check + "},400);"
                           + "}"
                           + "go();"
                           + "})();";
-                  web.evaluateJavascript(js, null);
               }
 
-              /** Отдаёт файлы из cache/shared по адресу /shared/<имя>. */
-              private class SharedHandler implements WebViewAssetLoader.PathHandler {
+              /** Отдаёт файлы из каталога по адресу /<префикс>/<имя>. */
+              private class DirHandler implements WebViewAssetLoader.PathHandler {
+                  private final File dir;
+
+                  DirHandler(File dir) {
+                      this.dir = dir;
+                  }
+
                   @Override
                   public WebResourceResponse handle(String path) {
                       try {
-                          File f = new File(sharedDir, path);
-                          if (!f.getCanonicalPath().startsWith(sharedDir.getCanonicalPath() + File.separator)
+                          File f = new File(dir, path);
+                          if (!f.getCanonicalPath().startsWith(dir.getCanonicalPath() + File.separator)
                                   || !f.isFile()) {
                               return null;
                           }
-                          return new WebResourceResponse(DOCX_MIME, null, new FileInputStream(f));
+                          WebResourceResponse r = new WebResourceResponse(DOCX_MIME, null, new FileInputStream(f));
+                          java.util.Map<String, String> h = new java.util.HashMap<String, String>();
+                          h.put("Cache-Control", "no-store");
+                          r.setResponseHeaders(h);
+                          return r;
                       } catch (Exception e) {
                           return null;
                       }
@@ -467,11 +555,11 @@ jobs:
       - name: Переименовать
         run: |
           mkdir -p out
-          cp proj/app/build/outputs/apk/debug/app-debug.apk out/AlpacaDOCX-1.0.2.apk
-          sha256sum out/AlpacaDOCX-1.0.2.apk
+          cp proj/app/build/outputs/apk/debug/app-debug.apk out/AlpacaDOCX-1.0.3.apk
+          sha256sum out/AlpacaDOCX-1.0.3.apk
 
       - uses: actions/upload-artifact@v4
         with:
-          name: AlpacaDOCX-1.0.2-apk
-          path: out/AlpacaDOCX-1.0.2.apk
+          name: AlpacaDOCX-1.0.3-apk
+          path: out/AlpacaDOCX-1.0.3.apk
           if-no-files-found: error
